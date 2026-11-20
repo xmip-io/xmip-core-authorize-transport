@@ -180,14 +180,12 @@ impl Authorizer for TransportPolicy {
         match rule.effect {
             Effect::Allow => Some(Decision::Allowed),
             Effect::Deny => {
-                let address = address_of(accountable)
-                    .map(|address| format!(" from {address}"))
-                    .unwrap_or_default();
+                let address =
+                    address_of(accountable).map_or_default(|address| format!(" from {address}"));
                 let contract = attempt
                     .contract
                     .as_ref()
-                    .map(|contract| format!(" carrying {contract}"))
-                    .unwrap_or_default();
+                    .map_or_default(|contract| format!(" carrying {contract}"));
 
                 Some(Decision::denied(
                     NAME,
