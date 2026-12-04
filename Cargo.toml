@@ -3,7 +3,7 @@ name = "xmip-core-authorize-transport"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-authorize-transport"
+repository = "https://github.com/xmip-io/xmip-core-authorize-transport"
 description = "Transport authorization: ordered allow and deny rules on the transport identity — its mechanism, its class, the network the peer address falls in, and the Contract it would carry. A xmip-core-authorize technology."
 publish.workspace = true
 
