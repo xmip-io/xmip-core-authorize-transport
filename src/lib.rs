@@ -207,7 +207,8 @@ mod tests {
     use super::*;
     use authorize::Action;
     use context::{Alignment, Verified};
-    use xcore::{Established, Mechanism, mechanism};
+    use xcore::mechanism::stand_in;
+    use xcore::{Established, Mechanism};
 
     fn facts(mechanism: Mechanism, value: &str, address: Option<&str>) -> IdentityFacts {
         let identity =
@@ -243,7 +244,7 @@ mod tests {
     #[test]
     fn a_mutually_authenticated_connection_is_allowed_by_the_rule_that_names_it() {
         let decision = policy().decide(
-            &facts(mechanism::mutual_tls(), "CN=party-x.example", None),
+            &facts(stand_in::mutual_tls(), "CN=party-x.example", None),
             &Attempt::now(Action::Receive, "party-x"),
         );
 
@@ -256,7 +257,7 @@ mod tests {
     fn a_shared_secret_may_not_carry_the_contract_the_rule_names() {
         let decision = policy()
             .decide(
-                &facts(mechanism::basic(), "alice", Some("10.20.3.4")),
+                &facts(stand_in::basic(), "alice", Some("10.20.3.4")),
                 &Attempt::now(Action::Receive, "party-x").on_contract("Orders"),
             )
             .expect("an opinion");
@@ -271,7 +272,7 @@ mod tests {
     #[test]
     fn an_identity_no_rule_applies_to_is_no_opinion() {
         let decision = policy().decide(
-            &facts(mechanism::anonymous(), "", None),
+            &facts(stand_in::anonymous(), "", None),
             &Attempt::now(Action::Receive, "party-x"),
         );
 
@@ -282,7 +283,7 @@ mod tests {
     fn the_first_rule_that_applies_decides_and_an_address_is_read_from_ip_or_evidence() {
         // The deny on 'basic' comes before the allow on the Party network,
         // so the order is the policy: the network rule never gets a say.
-        let inside = facts(mechanism::basic(), "alice", Some("10.20.3.4"));
+        let inside = facts(stand_in::basic(), "alice", Some("10.20.3.4"));
         let denied = policy()
             .decide(&inside, &Attempt::now(Action::Receive, "party-x"))
             .expect("an opinion");
@@ -305,19 +306,19 @@ mod tests {
 
         assert_eq!(reordered.decide(&inside, &attempt), Some(Decision::Allowed));
         assert_eq!(
-            reordered.decide(&facts(mechanism::ip(), "10.20.9.9", None), &attempt),
+            reordered.decide(&facts(stand_in::ip(), "10.20.9.9", None), &attempt),
             Some(Decision::Allowed)
         );
         assert_eq!(
             reordered
-                .decide(&facts(mechanism::ip(), "10.21.0.1", None), &attempt)
+                .decide(&facts(stand_in::ip(), "10.21.0.1", None), &attempt)
                 .expect("an opinion")
                 .to_string(),
             "denied by transport: rule 'elsewhere' refuses ip=10.21.0.1 (sharedSecret) \
              from 10.21.0.1"
         );
         assert_eq!(
-            address_of(&facts(mechanism::basic(), "alice", None).transport),
+            address_of(&facts(stand_in::basic(), "alice", None).transport),
             None,
             "no evidence, no address"
         );
@@ -325,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_peer_identified_by_name_is_read_where_identification_wrote_it() {
-        let named = facts(mechanism::dns(), "party-x.example", Some("192.0.2.10:4711"));
+        let named = facts(stand_in::dns(), "party-x.example", Some("192.0.2.10:4711"));
 
         assert_eq!(
             address_of(&named.transport),
