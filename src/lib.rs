@@ -222,7 +222,7 @@ mod tests {
     }
 
     fn network(text: &str) -> Network {
-        Network::parse(text).expect("a network")
+        Network::parse(text).expect("the text should be a network")
     }
 
     fn policy() -> TransportPolicy {
@@ -260,7 +260,7 @@ mod tests {
                 &facts(stand_in::basic(), "alice", Some("10.20.3.4")),
                 &Attempt::now(Action::Receive, "party-x").on_contract("Orders"),
             )
-            .expect("an opinion");
+            .expect("transport should have an opinion");
 
         assert_eq!(
             decision.to_string(),
@@ -286,7 +286,7 @@ mod tests {
         let inside = facts(stand_in::basic(), "alice", Some("10.20.3.4"));
         let denied = policy()
             .decide(&inside, &Attempt::now(Action::Receive, "party-x"))
-            .expect("an opinion");
+            .expect("transport should have an opinion");
         assert!(
             denied.to_string().contains("'party-network-only'"),
             "got {denied}"
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(
             reordered
                 .decide(&facts(stand_in::ip(), "10.21.0.1", None), &attempt)
-                .expect("an opinion")
+                .expect("transport should have an opinion")
                 .to_string(),
             "denied by transport: rule 'elsewhere' refuses ip=10.21.0.1 (sharedSecret) \
              from 10.21.0.1"
@@ -330,7 +330,7 @@ mod tests {
 
         assert_eq!(
             address_of(&named.transport),
-            Some("192.0.2.10".parse().expect("an address")),
+            Some("192.0.2.10".parse().expect("the text should be an address")),
             "under peer.address, and with its port"
         );
     }
