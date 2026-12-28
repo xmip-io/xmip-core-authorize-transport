@@ -13,14 +13,14 @@
 //! shared secret from outside the Party network may not post here, a
 //! mutually authenticated connection may.
 //!
-//! **The address.** Where the mechanism is `ip` the value is the address.
-//! Otherwise it is read from the evidence the first gate recorded under
-//! [`context::property::PEER_ADDRESS`] — the name identification writes it under, which
-//! this read as `address` until 2026-09-22 and so never met — the one
-//! evidence name this policy branches on; a rule that
-//! names networks and an identity with no readable address do not meet. A
-//! rule that names Contracts and an attempt with none do not meet either.
-//! An attempt no rule applies to is no opinion.
+//! **The address.** Where the mechanism declares that its value is a network
+//! address (`Mechanism::names_a_network_address`), the value is it. Any other
+//! identity carries it as evidence, under [`context::property::PEER_ADDRESS`],
+//! the one evidence name this policy branches on. A rule that names networks
+//! and meets an identity whose address it cannot read refuses it, whatever the
+//! rule concludes: whether the network is one it admits cannot be told. A rule
+//! that names Contracts and an attempt with none do not meet. An attempt no
+//! rule applies to is no opinion.
 
 use authorize::{Attempt, Authorizer, Decision};
 use context::property::PEER_ADDRESS;
@@ -102,33 +102,54 @@ impl TransportRule {
         self
     }
 
-    fn applies(&self, identity: &AuthenticatedIdentity, attempt: &Attempt) -> bool {
+    /// How this rule meets `identity` making `attempt`, `address` the one it
+    /// carries.
+    fn meets(
+        &self,
+        identity: &AuthenticatedIdentity,
+        address: Option<IpAddr>,
+        attempt: &Attempt,
+    ) -> Meets {
         let mechanism = self.mechanisms.is_empty()
             || self
                 .mechanisms
                 .iter()
                 .any(|m| m == identity.mechanism.name());
         let class = self.classes.is_empty() || self.classes.contains(&identity.class());
-        let network = self.networks.is_empty()
-            || address_of(identity).is_some_and(|address| {
-                self.networks
-                    .iter()
-                    .any(|network| network.contains(address))
-            });
         let contract = self.contracts.is_empty()
             || attempt
                 .contract
                 .as_ref()
                 .is_some_and(|contract| self.contracts.contains(contract));
 
-        mechanism && class && network && contract
+        if !(mechanism && class && contract) {
+            return Meets::Not;
+        }
+        if self.networks.is_empty() {
+            return Meets::Applies;
+        }
+        match address {
+            None => Meets::Unreadable,
+            Some(address) if self.networks.iter().any(|n| n.contains(address)) => Meets::Applies,
+            Some(_) => Meets::Not,
+        }
     }
+}
+
+/// How a rule meets an identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Meets {
+    Not,
+    Applies,
+    /// Everything but its networks applies, and there is no address to hold
+    /// to them.
+    Unreadable,
 }
 
 /// The peer address, where the identity has one to read.
 #[must_use]
 pub fn address_of(identity: &AuthenticatedIdentity) -> Option<IpAddr> {
-    let text = if identity.mechanism.name() == "ip" {
+    let text = if identity.mechanism.names_a_network_address() {
         identity.value.as_str()
     } else {
         identity
@@ -172,16 +193,30 @@ impl Authorizer for TransportPolicy {
 
     fn decide(&self, identity: &IdentityFacts, attempt: &Attempt) -> Option<Decision> {
         let accountable = identity.accountable();
-        let rule = self
+        let address = address_of(accountable);
+        let (rule, meets) = self
             .rules
             .iter()
-            .find(|rule| rule.applies(accountable, attempt))?;
+            .map(|rule| (rule, rule.meets(accountable, address, attempt)))
+            .find(|(_, meets)| *meets != Meets::Not)?;
+
+        if meets == Meets::Unreadable {
+            return Some(Decision::denied(
+                NAME,
+                format!(
+                    "rule '{}' names a network, and {}={} ({}) carries no address to hold to it",
+                    rule.name,
+                    accountable.mechanism.name(),
+                    accountable.value,
+                    accountable.class()
+                ),
+            ));
+        }
 
         match rule.effect {
             Effect::Allow => Some(Decision::Allowed),
             Effect::Deny => {
-                let address =
-                    address_of(accountable).map_or_default(|address| format!(" from {address}"));
+                let address = address.map_or_default(|address| format!(" from {address}"));
                 let contract = attempt
                     .contract
                     .as_ref()
@@ -332,6 +367,57 @@ mod tests {
             address_of(&named.transport),
             Some("192.0.2.10".parse().expect("the text should be an address")),
             "under peer.address, and with its port"
+        );
+    }
+
+    #[test]
+    fn an_ipv4_caller_on_a_dual_stack_listener_is_held_to_the_ipv4_rule() {
+        let policy = TransportPolicy::new()
+            .rule(TransportRule::deny("not-from-there").network(network("10.0.0.0/8")));
+        let attempt = Attempt::now(Action::Receive, "party-x");
+        for caller in [
+            facts(stand_in::ip(), "::ffff:10.1.2.3", None),
+            facts(stand_in::basic(), "alice", Some("[::ffff:10.1.2.3]:4711")),
+        ] {
+            let denied = policy.decide(&caller, &attempt).expect("the rule applies");
+            assert!(!denied.allowed(), "{denied}");
+            assert!(denied.to_string().ends_with("from 10.1.2.3"), "{denied}");
+        }
+    }
+
+    #[test]
+    fn a_rule_naming_a_network_refuses_an_identity_with_no_address_to_read() {
+        let attempt = Attempt::now(Action::Receive, "party-x");
+        for rule in [
+            TransportRule::allow("inside"),
+            TransportRule::deny("inside"),
+        ] {
+            let policy = TransportPolicy::new().rule(rule.network(network("10.0.0.0/8")));
+            for address in [None, Some("not-an-address")] {
+                let caller = facts(stand_in::mutual_tls(), "CN=party-x.example", address);
+                let denied = policy.decide(&caller, &attempt).expect("the rule refuses");
+                assert!(!denied.allowed(), "{denied}");
+                assert!(denied.to_string().contains("no address"), "{denied}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_is_read_as_an_address_by_declaration_and_never_by_the_mechanisms_name() {
+        let declared = |name: &str| {
+            Mechanism::declare(
+                "xmip-partner-x-far-end",
+                name,
+                IdentityClass::SharedSecret,
+                Layer::Transport,
+                xcore::Assurance::Identifies,
+            )
+        };
+        let read = |mechanism| address_of(&facts(mechanism, "192.0.2.10", None).transport);
+        assert_eq!(read(declared("ip")), None);
+        assert_eq!(
+            read(declared("far-end").naming_a_network_address()),
+            Some("192.0.2.10".parse().expect("the text should be an address"))
         );
     }
 }
