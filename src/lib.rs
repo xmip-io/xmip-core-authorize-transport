@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_value_is_read_as_an_address_by_declaration_and_never_by_the_mechanisms_name() {
-        let declared = |name: &str| {
+        let declared = |name: &'static str| {
             Mechanism::declare(
                 "xmip-partner-x-far-end",
                 name,
